@@ -129,7 +129,8 @@ export class PeerSession {
   }
 
   sendChat(text: string) {
-    this.safeSend({ t: "msg", text });
+    // Must match the receiver's `msg.t === "chat"` check in wireDataChannel.
+    this.safeSend({ t: "chat", text });
   }
 
   sendControl(ctrl: PeerControl) {
