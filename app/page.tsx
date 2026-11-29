@@ -83,6 +83,8 @@ export default function Home() {
       onRemoteStream: (stream) => setRemoteStream(stream),
       onConnectionState: (state) => {
         if (state === "failed") {
+          // Tell the other side too, so the server frees both busy flags.
+          void sendSignal(sessionId, peerId, "end");
           teardown("Connection failed (network).");
         }
       },
@@ -265,9 +267,22 @@ export default function Home() {
     }
   }
 
+  // If the person we're talking to vanishes from presence (tab closed, network
+  // gone), end our side. Their /api/leave deletes any "end" signal they sent,
+  // and WebRTC can take ~30s to report "failed", so presence is the reliable cue.
+  function checkPeerStillOnline(online: PeerDot[]) {
+    const c = connRef.current;
+    if (c.kind === "idle") return;
+    if (online.some((p) => p.id === c.peerId)) return;
+    if (c.kind === "incoming") setConn({ kind: "idle" });
+    else teardown(c.kind === "requesting" ? "They went offline." : "Stranger disconnected.");
+  }
+
   const processSignalRef = useRef(processSignal);
+  const checkPeerRef = useRef(checkPeerStillOnline);
   useEffect(() => {
     processSignalRef.current = processSignal;
+    checkPeerRef.current = checkPeerStillOnline;
   });
 
   useEffect(() => {
@@ -281,6 +296,7 @@ export default function Home() {
         if (!active) return;
         setPeers(data.peers);
         for (const s of data.signals) processSignalRef.current(s);
+        checkPeerRef.current(data.peers);
       } catch {}
       if (active) timer = setTimeout(tick, POLL_INTERVAL_MS);
     };
