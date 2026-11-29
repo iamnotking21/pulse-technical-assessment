@@ -1009,3 +1009,91 @@ body {
     display: none;
   }
 }
+
+/* ───────────────────────── Safe Start (Phase 4) ───────────────────────── */
+.safe-start {
+  position: absolute;
+  top: calc(16px + env(safe-area-inset-top));
+  left: 16px;
+  max-width: min(340px, calc(100vw - 32px - clamp(104px, 22vw, 200px) - 12px));
+  padding: 14px 16px;
+  border-radius: 20px;
+  animation: drop-in 0.45s var(--ease-spring) both;
+}
+.safe-start-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--signal);
+  font-size: 14px;
+}
+.safe-start p {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.safe-start em {
+  font-style: normal;
+  color: var(--text);
+  font-weight: 600;
+}
+.consent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.consent span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  transition: all 0.25s;
+}
+.consent span i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.consent span.on {
+  color: var(--signal);
+  border-color: rgba(110, 242, 197, 0.5);
+  background: rgba(110, 242, 197, 0.08);
+}
+.consent span.on i {
+  background: var(--signal);
+  box-shadow: 0 0 8px var(--signal);
+}
+.video-self.is-blurred video {
+  /* Local approximation of what the stranger receives (the real blur is
+     applied to the outgoing stream in lib/webrtc.ts). */
+  filter: blur(12px) saturate(1.2);
+  transform: scaleX(-1) scale(1.15);
+}
+.reveal-btn {
+  height: 56px;
+  padding: 0 22px;
+  min-width: 150px;
+}
+@media (max-width: 520px) {
+  .video-dock {
+    gap: 6px;
+    padding: 8px;
+  }
+  .video-dock .btn-round {
+    width: 48px;
+    height: 48px;
+  }
+  .reveal-btn {
+    min-width: 0;
+    height: 48px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+}

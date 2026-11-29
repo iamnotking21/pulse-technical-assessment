@@ -36,6 +36,12 @@ export default function Home() {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  // Safe Start consent flags. Raw video is only sent when BOTH are true.
+  const [myReveal, setMyReveal] = useState(false);
+  const [peerReveal, setPeerReveal] = useState(false);
+  // Strangers blocked this session (ids are per-session, so nothing persists).
+  const [blocked, setBlocked] = useState<ReadonlySet<string>>(new Set());
+  const blockedRef = useRef<ReadonlySet<string>>(blocked);
   const [myLocation, setMyLocation] = useState<{ lat: number; lng: number } | null>(
     null,
   );
@@ -78,6 +84,8 @@ export default function Home() {
     setRemoteStream(null);
     setMicOn(true);
     setCamOn(true);
+    setMyReveal(false);
+    setPeerReveal(false);
     setVideo("none");
   }
 
@@ -142,6 +150,12 @@ export default function Home() {
       case "video-end":
         ps?.stopVideo();
         resetVideoState();
+        break;
+      case "reveal-on":
+        setPeerReveal(true);
+        break;
+      case "reveal-off":
+        setPeerReveal(false);
         break;
     }
   }
@@ -236,10 +250,35 @@ export default function Home() {
     setCamOn(next);
   }
 
+  function toggleReveal() {
+    const next = !myReveal;
+    setMyReveal(next);
+    peerRef.current?.sendControl(next ? "reveal-on" : "reveal-off");
+  }
+
+  function blockPeer() {
+    const c = connRef.current;
+    if (c.kind === "idle") return;
+    const next = new Set(blockedRef.current).add(c.peerId);
+    blockedRef.current = next;
+    setBlocked(next);
+    if (c.kind === "incoming") {
+      void sendSignal(c.peerId, "decline");
+      setConn({ kind: "idle" });
+    } else {
+      void sendSignal(c.peerId, "end");
+      teardown();
+    }
+    showNotice("Blocked. You won't see or hear from them again.");
+  }
+
   function processSignal(sig: SignalMsg) {
     switch (sig.type) {
       case "request": {
-        if (connRef.current.kind === "idle") {
+        if (blockedRef.current.has(sig.fromId)) {
+          // Silently turn away blocked strangers — they just see "not free".
+          void sendSignal(sig.fromId, "decline");
+        } else if (connRef.current.kind === "idle") {
           setConn({ kind: "incoming", peerId: sig.fromId });
         } else {
           void sendSignal(sig.fromId, "decline");
@@ -303,6 +342,13 @@ export default function Home() {
     if (c.kind === "incoming") setConn({ kind: "idle" });
     else teardown(c.kind === "requesting" ? "They went offline." : "The stranger left the conversation.");
   }
+
+  // Apply Safe Start consent to the outgoing video whenever either side's
+  // choice changes (or video (re)starts). Mutual: one "no" keeps it blurred.
+  useEffect(() => {
+    if (video !== "active") return;
+    void peerRef.current?.setRevealed(myReveal && peerReveal);
+  }, [myReveal, peerReveal, video]);
 
   const processSignalRef = useRef(processSignal);
   const checkPeerRef = useRef(checkPeerStillOnline);
@@ -368,12 +414,13 @@ export default function Home() {
   const distanceLabel =
     activePeer && myLocation ? formatDistance(distanceKm(myLocation, activePeer)) : null;
   const inChat = conn.kind === "connecting" || conn.kind === "connected";
-  const freeCount = peers.filter((p) => !p.busy).length;
+  const visiblePeers = peers.filter((p) => !blocked.has(p.id));
+  const freeCount = visiblePeers.filter((p) => !p.busy).length;
 
   return (
     <main className="fixed inset-0 overflow-hidden">
       <WorldMap
-        peers={peers}
+        peers={visiblePeers}
         me={myLocation}
         onPeerClick={requestConnection}
         canConnect={conn.kind === "idle"}
@@ -385,9 +432,9 @@ export default function Home() {
           <span className="display wordmark">Pulse</span>
           <span className="hud-count" aria-live="polite">
             <span className="live-dot" />
-            {peers.length === 0
+            {visiblePeers.length === 0
               ? "Just you"
-              : `${peers.length + 1} online${freeCount !== peers.length ? ` · ${freeCount} free` : ""}`}
+              : `${visiblePeers.length + 1} online${freeCount !== visiblePeers.length ? ` · ${freeCount} free` : ""}`}
           </span>
         </div>
         <div className="hud-chip glass" title="Other people see your dot 1–3 km from your real location">
@@ -431,7 +478,7 @@ export default function Home() {
         )}
       </div>
 
-      {peers.length === 0 && conn.kind === "idle" && (
+      {visiblePeers.length === 0 && conn.kind === "idle" && (
         <p className="empty-hint glass">
           <strong>It&rsquo;s quiet right now.</strong>{" "}You&rsquo;re on the map —
           the moment someone joins, their dot lights up. Testing? Open Pulse in a
@@ -448,6 +495,7 @@ export default function Home() {
           declineLabel="Not now"
           onAccept={acceptIncoming}
           onDecline={declineIncoming}
+          extra={{ label: "Block this stranger", onClick: blockPeer }}
           timeoutMs={REQUEST_TIMEOUT_MS}
         />
       )}
@@ -464,6 +512,7 @@ export default function Home() {
             addMessage(true, text);
           }}
           onStartVideo={startVideoRequest}
+          onBlock={blockPeer}
           onEnd={endConnection}
         />
       )}
@@ -471,7 +520,7 @@ export default function Home() {
       {video === "incoming" && (
         <ConnectionPrompt
           title="Turn on video?"
-          subtitle="The stranger would like to see you. You can switch your camera off or end video at any time."
+          subtitle="Safe Start is on: you'll both appear blurred until you each choose to reveal. Camera off or end anytime."
           hue={activeHue}
           acceptLabel="Start video"
           declineLabel="Keep texting"
@@ -486,8 +535,12 @@ export default function Home() {
           remoteStream={remoteStream}
           micOn={micOn}
           camOn={camOn}
+          myReveal={myReveal}
+          peerReveal={peerReveal}
           onToggleMic={toggleMic}
           onToggleCam={toggleCam}
+          onToggleReveal={toggleReveal}
+          onBlock={blockPeer}
           onEnd={endVideo}
         />
       )}

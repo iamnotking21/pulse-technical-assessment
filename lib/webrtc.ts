@@ -3,7 +3,76 @@ export type PeerControl =
   | "video-request"
   | "video-accept"
   | "video-decline"
-  | "video-end";
+  | "video-end"
+  | "reveal-on" // Safe Start: "I'm happy to unblur"
+  | "reveal-off"; // Safe Start: "blur me again"
+
+const PEER_CONTROLS: readonly PeerControl[] = [
+  "video-request",
+  "video-accept",
+  "video-decline",
+  "video-end",
+  "reveal-on",
+  "reveal-off",
+];
+
+/**
+ * Safe Start blur, applied on the SENDER side.
+ *
+ * Each frame is shrunk to a ~14px-wide thumbnail and scaled back up with
+ * smoothing, which destroys facial detail while keeping colour and motion
+ * (you can tell someone is there and moving, not who they are). Because this
+ * happens before frames are encoded, raw video never leaves the device until
+ * its owner consents — a tampered client on the other end can't "unblur" it,
+ * unlike a CSS filter on the receiver.
+ */
+class BlurredCamera {
+  readonly track: MediaStreamTrack;
+  private readonly video: HTMLVideoElement;
+  private readonly timer: number;
+
+  constructor(camera: MediaStreamTrack) {
+    const { width = 640, height = 480 } = camera.getSettings();
+    const aspect = height / width || 0.75;
+
+    this.video = document.createElement("video");
+    this.video.muted = true;
+    this.video.playsInline = true;
+    this.video.srcObject = new MediaStream([camera]);
+    void this.video.play().catch(() => {});
+
+    const small = document.createElement("canvas");
+    small.width = 14;
+    small.height = Math.max(1, Math.round(14 * aspect));
+    const out = document.createElement("canvas");
+    out.width = 320;
+    out.height = Math.round(320 * aspect);
+    const sctx = small.getContext("2d")!;
+    const octx = out.getContext("2d")!;
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = "high";
+
+    const draw = () => {
+      if (this.video.readyState >= 2) {
+        sctx.drawImage(this.video, 0, 0, small.width, small.height);
+        octx.drawImage(small, 0, 0, out.width, out.height);
+      } else {
+        octx.fillStyle = "#11141e";
+        octx.fillRect(0, 0, out.width, out.height);
+      }
+    };
+    draw();
+    // setInterval rather than rAF so frames keep flowing in a background tab.
+    this.timer = window.setInterval(draw, 1000 / 15);
+    this.track = out.captureStream(15).getVideoTracks()[0];
+  }
+
+  stop() {
+    window.clearInterval(this.timer);
+    this.track.stop();
+    this.video.srcObject = null;
+  }
+}
 
 interface PeerCallbacks {
   onSignal: (type: DescType, payload: string) => void;
@@ -25,6 +94,9 @@ export class PeerSession {
   private makingOffer = false;
   private ignoreOffer = false;
   private localStream: MediaStream | null = null;
+  private blurred: BlurredCamera | null = null;
+  private videoSender: RTCRtpSender | null = null;
+  private revealed = false;
   private closed = false;
   private readonly cb: PeerCallbacks;
   private pendingCandidates: RTCIceCandidateInit[] = [];
@@ -78,7 +150,7 @@ export class PeerSession {
         const msg = JSON.parse(e.data as string);
         if (msg.t === "chat" && typeof msg.text === "string") {
           this.cb.onChat(msg.text);
-        } else if (msg.t === "ctrl" && typeof msg.ctrl === "string") {
+        } else if (msg.t === "ctrl" && PEER_CONTROLS.includes(msg.ctrl)) {
           this.cb.onControl(msg.ctrl as PeerControl);
         }
       } catch {}
@@ -150,17 +222,48 @@ export class PeerSession {
     }
   }
 
+  /**
+   * Start camera + mic. Video always starts in Safe Start mode: what we send is
+   * the blurred rendition, never the raw camera, until setRevealed(true).
+   * Returns the raw local stream for the self-view.
+   */
   async startVideo(): Promise<MediaStream> {
     if (!this.localStream) {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         video: true,
         audio: true,
       });
-      for (const track of this.localStream.getTracks()) {
-        this.pc.addTrack(track, this.localStream);
+      const [audio] = this.localStream.getAudioTracks();
+      const [camera] = this.localStream.getVideoTracks();
+      this.blurred = camera ? new BlurredCamera(camera) : null;
+      const outgoing = new MediaStream(
+        [audio, this.blurred?.track].filter(Boolean) as MediaStreamTrack[],
+      );
+      for (const track of outgoing.getTracks()) {
+        const sender = this.pc.addTrack(track, outgoing);
+        if (track.kind === "video") this.videoSender = sender;
       }
+      this.revealed = false;
     }
     return this.localStream;
+  }
+
+  /**
+   * Swap the outgoing video between blurred and raw without renegotiation.
+   * Called with true only once BOTH people have opted in (see page.tsx).
+   */
+  async setRevealed(on: boolean) {
+    if (on === this.revealed || !this.videoSender || !this.localStream) return;
+    const camera = this.localStream.getVideoTracks()[0];
+    const next = on ? camera : this.blurred?.track;
+    if (!next) return;
+    this.revealed = on;
+    try {
+      await this.videoSender.replaceTrack(next);
+    } catch (err) {
+      this.revealed = !on;
+      console.warn("[webrtc] replaceTrack failed", err);
+    }
   }
 
   /** Mute/unmute without renegotiating (the track keeps flowing as silence/black). */
@@ -169,10 +272,15 @@ export class PeerSession {
   }
 
   setCamEnabled(on: boolean) {
+    // The blurred rendition is drawn from this same track, so it goes dark too.
     this.localStream?.getVideoTracks().forEach((t) => (t.enabled = on));
   }
 
   stopVideo() {
+    this.blurred?.stop();
+    this.blurred = null;
+    this.videoSender = null;
+    this.revealed = false;
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) track.stop();
       for (const sender of this.pc.getSenders()) {

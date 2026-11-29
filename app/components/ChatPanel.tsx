@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { IconPhoneOff, IconSend, IconVideo } from "./Icons";
+import { IconBan, IconPhoneOff, IconSend, IconVideo } from "./Icons";
 
 export interface ChatMessage {
   id: number;
@@ -26,6 +26,7 @@ export default function ChatPanel({
   distanceLabel,
   onSend,
   onStartVideo,
+  onBlock,
   onEnd,
 }: {
   messages: ChatMessage[];
@@ -35,6 +36,7 @@ export default function ChatPanel({
   distanceLabel: string | null;
   onSend: (text: string) => void;
   onStartVideo: () => void;
+  onBlock: () => void;
   onEnd: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -91,6 +93,14 @@ export default function ChatPanel({
             title="Start video call"
           >
             <IconVideo />
+          </button>
+          <button
+            onClick={onBlock}
+            className="btn btn-ghost btn-icon"
+            aria-label="Block this stranger"
+            title="Block — end now and never see them again this session"
+          >
+            <IconBan />
           </button>
           <button
             onClick={onEnd}
