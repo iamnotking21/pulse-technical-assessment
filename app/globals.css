@@ -1010,7 +1010,8 @@ body {
   }
 }
 
-/* ───────────────────────── Safe Start (Phase 4) ───────────────────────── */
+/* ───────────────────────── Safe Start (Phase 4) ─────────────────────────
+   Consent banner, status chips and the blurred self-preview. */
 .safe-start {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top));

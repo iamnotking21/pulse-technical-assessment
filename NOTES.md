@@ -12,7 +12,7 @@ Each fix is its own commit, so `git log` reads as the changelog.
 ## Phase 1 — Make it run
 
 Found by reading each request path end-to-end, then reproducing with two
-sessions (two browser profiles + `curl` against the API to isolate server vs
+sessions (two browser tabs + `curl` against the API to isolate server vs
 client).
 
 | # | Symptom | Cause | Fix |
@@ -120,6 +120,20 @@ auto-re-blurs, a "report" that ends + blocks + rate-limits the reported
 session server-side, and audio-only reveal stages.
 
 ---
+
+## How I verified
+
+- **API (curl):** reproduced bugs 1–2 before fixing, then re-ran; attack
+  script for Phase 3 (poll/kick by bare id, signals without token, offer to a
+  non-partner, fake accept, second request while pending, double accept) —
+  all rejected; happy path request → accept → offer → end → leave passes.
+- **Browser, two tabs (Manila / Cebu mocked locations, synthetic camera):**
+  both dots visible with distance; request → accept → chat both ways →
+  video; Safe Start: one-sided "Reveal" keeps the receiver on the 320 px
+  blurred stream, mutual Reveal switches to the 640 px raw camera, "Blur me"
+  drops back instantly; Block ends the call, hides the dot, and the blocked
+  user's new request is silently declined. Mobile (375 px) layout checked.
+- `tsc`, `eslint`, `next build` clean.
 
 ## Setup notes
 
