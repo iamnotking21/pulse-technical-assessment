@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export default function EntryGate({
   onReady,
@@ -9,6 +9,11 @@ export default function EntryGate({
 }) {
   const [status, setStatus] = useState<"idle" | "locating" | "error">("idle");
   const [error, setError] = useState<string>("");
+
+  // Warm the serverless function + database while the visitor reads this page.
+  useEffect(() => {
+    void fetch("/api/health", { cache: "no-store" }).catch(() => {});
+  }, []);
 
   function fail(message: string) {
     setStatus("error");
