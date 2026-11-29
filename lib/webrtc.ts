@@ -107,13 +107,20 @@ export class PeerSession {
     this.ignoreOffer = !this.polite && offerCollision;
     if (this.ignoreOffer) return;
 
-    await this.flushPendingCandidates();
-    await this.pc.setRemoteDescription(desc);
-    if (desc.type === "offer") {
-      await this.pc.setLocalDescription();
-      if (this.pc.localDescription) {
-        this.cb.onSignal("answer", JSON.stringify(this.pc.localDescription));
+    try {
+      await this.pc.setRemoteDescription(desc);
+      // Candidates can only be applied once a remote description exists;
+      // flushing them before this line made addIceCandidate throw (silently).
+      await this.flushPendingCandidates();
+      if (desc.type === "offer") {
+        await this.pc.setLocalDescription();
+        if (this.pc.localDescription) {
+          this.cb.onSignal("answer", JSON.stringify(this.pc.localDescription));
+        }
       }
+    } catch (err) {
+      // e.g. a duplicate/late answer arriving in the "stable" state.
+      console.warn("[webrtc] failed to apply remote description", err);
     }
   }
 
