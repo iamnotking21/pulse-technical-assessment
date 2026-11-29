@@ -12,11 +12,15 @@ datasource db {
 }
 
 model Presence {
-  id       String   @id // client-generated session uuid
-  lat      Float // ALREADY privacy-offset coords (raw is never stored)
-  lng      Float
-  busy     Boolean  @default(false) // true while in an active connection
-  lastSeen DateTime
+  id            String    @id // server-generated public session id (shown to peers)
+  tokenHash     String    @unique // sha256 of the secret session token (token itself never stored)
+  lat           Float // ALREADY privacy-offset coords (raw is never stored)
+  lng           Float
+  busy          Boolean   @default(false) // true while in an active connection
+  partnerId     String? // who we're connected to (only they may receive our offer/answer/ice)
+  pendingTo     String? // outstanding connection request we sent
+  lastRequestAt DateTime? // rate-limits connection requests
+  lastSeen      DateTime
 
   @@index([lastSeen])
 }
