@@ -163,6 +163,15 @@ export class PeerSession {
     return this.localStream;
   }
 
+  /** Mute/unmute without renegotiating (the track keeps flowing as silence/black). */
+  setMicEnabled(on: boolean) {
+    this.localStream?.getAudioTracks().forEach((t) => (t.enabled = on));
+  }
+
+  setCamEnabled(on: boolean) {
+    this.localStream?.getVideoTracks().forEach((t) => (t.enabled = on));
+  }
+
   stopVideo() {
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) track.stop();

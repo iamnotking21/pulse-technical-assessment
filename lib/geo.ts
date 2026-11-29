@@ -45,3 +45,28 @@ export function isValidLatLng(lat: unknown, lng: unknown): boolean {
     lng <= 180
   );
 }
+
+/** Great-circle distance in km (haversine). */
+export function distanceKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * Human distance label. Peer dots are fuzzed by up to 3 km, so anything close
+ * is deliberately vague — we never imply more precision than we have.
+ */
+export function formatDistance(km: number): string {
+  if (km < 10) return "very close by";
+  if (km < 100) return `~${Math.round(km / 5) * 5} km away`;
+  return `~${(Math.round(km / 50) * 50).toLocaleString("en-US")} km away`;
+}
+

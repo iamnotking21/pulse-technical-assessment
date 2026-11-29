@@ -4,17 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import "mapbox-gl/dist/mapbox-gl.css";
 import type { Map as MapboxMap, Marker } from "mapbox-gl";
 import type { PeerDot } from "@/lib/types";
+import { peerColor } from "@/lib/color";
 
 // No fallback: a hard-coded placeholder token made `!TOKEN` always false, so
 // the map silently failed to load instead of telling the developer what's missing.
 const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 
-function dotColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  return `hsl(${Math.abs(hash) % 360}, 70%, 60%)`;
+function prefersReducedMotion() {
+  return typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export default function WorldMap({
@@ -22,11 +20,14 @@ export default function WorldMap({
   me,
   onPeerClick,
   canConnect,
+  activePeerId,
 }: {
   peers: PeerDot[];
   me: { lat: number; lng: number } | null;
   onPeerClick: (id: string) => void;
   canConnect: boolean;
+  /** The stranger we're requesting / talking to — their dot is emphasised. */
+  activePeerId: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapboxMap | null>(null);
@@ -53,16 +54,39 @@ export default function WorldMap({
       const mapboxgl = (await import("mapbox-gl")).default;
       if (cancelled || !containerRef.current) return;
       mapboxgl.accessToken = TOKEN;
+      const center: [number, number] = me ? [me.lng, me.lat] : [0, 20];
       const map = new mapboxgl.Map({
         container: containerRef.current,
         style: "mapbox://styles/mapbox/dark-v11",
-        // Open centered on the user if we know where they are, else world view.
-        center: me ? [me.lng, me.lat] : [0, 20],
-        zoom: me ? 4 : 1.4,
-        attributionControl: true,
+        projection: "globe",
+        center,
+        zoom: 1.15,
+        attributionControl: false,
+      });
+      map.addControl(new mapboxgl.AttributionControl({ compact: true }), "bottom-right");
+      map.on("style.load", () => {
+        // Night-side atmosphere: thin glowing horizon, deep space, faint stars.
+        map.setFog({
+          color: "rgb(14, 18, 32)",
+          "high-color": "rgb(30, 52, 92)",
+          "horizon-blend": 0.06,
+          "space-color": "rgb(4, 5, 10)",
+          "star-intensity": 0.45,
+        });
       });
       map.on("load", () => {
-        if (!cancelled) setReady(true);
+        if (cancelled) return;
+        setReady(true);
+        // Arrive from orbit: start on the whole globe, then glide down to the user.
+        if (me) {
+          map.flyTo({
+            center,
+            zoom: 3.3,
+            duration: prefersReducedMotion() ? 0 : 2800,
+            curve: 1.6,
+            essential: false,
+          });
+        }
       });
       mapRef.current = map;
     })();
@@ -81,7 +105,8 @@ export default function WorldMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Show / move the user's own "you are here" pin.
+  // Show / move the user's own "you are here" marker. This uses the real
+  // location, but it is only ever rendered locally — peers see the fuzzed dot.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !me) return;
@@ -92,11 +117,11 @@ export default function WorldMap({
       if (cancelled) return;
       if (!meMarkerRef.current) {
         const el = document.createElement("div");
-        el.className = "pulse-me";
-        el.title = "You are here";
-        el.innerHTML = `<span class="pulse-me-label">Me</span>📍`;
-        // anchor "bottom" → the pin's tip sits on the exact coordinate.
-        meMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "bottom" })
+        el.className = "me-marker";
+        el.setAttribute("aria-label", "You are here");
+        el.innerHTML =
+          '<span class="me-ring"></span><span class="me-core"></span><span class="me-label">You</span>';
+        meMarkerRef.current = new mapboxgl.Marker({ element: el })
           .setLngLat([me.lng, me.lat])
           .addTo(map);
       } else {
@@ -126,21 +151,34 @@ export default function WorldMap({
         let marker = markers.get(peer.id);
         if (!marker) {
           const el = document.createElement("button");
-          el.className = "pulse-dot";
-          el.style.background = dotColor(peer.id);
-          el.title = "Tap to connect";
+          el.type = "button";
+          el.className = "pulse-dot is-new";
+          el.style.setProperty("--c", peerColor(peer.id));
+          // De-sync the ripples so the globe "breathes" rather than blinks.
+          el.style.setProperty("--delay", `${(Math.random() * 2.8).toFixed(2)}s`);
+          el.innerHTML = '<span class="core"></span>';
           el.addEventListener("click", (e) => {
             e.stopPropagation();
-            if (canConnectRef.current) onPeerClickRef.current(peer.id);
+            if (canConnectRef.current && !el.classList.contains("is-busy")) {
+              onPeerClickRef.current(peer.id);
+            }
           });
           marker = new mapboxgl.Marker({ element: el })
             .setLngLat([peer.lng, peer.lat])
             .addTo(map);
           markers.set(peer.id, marker);
+          window.setTimeout(() => el.classList.remove("is-new"), 700);
         }
         // A peer that re-joined gets a fresh privacy offset — move the dot.
         marker.setLngLat([peer.lng, peer.lat]);
-        marker.getElement().style.opacity = peer.busy ? "0.35" : "1";
+        const el = marker.getElement();
+        el.classList.toggle("is-busy", peer.busy && peer.id !== activePeerId);
+        el.classList.toggle("is-active", peer.id === activePeerId);
+        el.setAttribute(
+          "aria-label",
+          peer.busy ? "Stranger — in a conversation" : "Stranger — tap to connect",
+        );
+        el.title = peer.busy ? "In a conversation" : "Tap to connect";
       }
 
       // Drop markers for peers that went offline / got filtered out.
@@ -155,26 +193,20 @@ export default function WorldMap({
     return () => {
       cancelled = true;
     };
-  }, [peers, ready]);
+  }, [peers, ready, activePeerId]);
 
   return (
-    <div className="absolute inset-0">
-      <div ref={containerRef} className="h-full w-full bg-zinc-900" />
+    <div className="map-root" data-locked={!canConnect}>
+      <div ref={containerRef} className="h-full w-full" />
 
       {!TOKEN && (
-        <div className="absolute inset-0 flex items-center justify-center p-6 text-center">
-          <p className="max-w-md rounded-lg bg-zinc-800 p-4 text-sm text-zinc-200">
-            Set{" "}
-            <code className="text-emerald-400">NEXT_PUBLIC_MAPBOX_TOKEN</code> in{" "}
-            <code>.env</code> to load the map.
+        <div className="absolute inset-0 grid place-items-center p-6 text-center">
+          <p className="glass max-w-md rounded-2xl p-5 text-sm text-zinc-200">
+            Set <code className="text-emerald-300">NEXT_PUBLIC_MAPBOX_TOKEN</code> in{" "}
+            <code>.env</code> (then restart the dev server) to load the map.
           </p>
         </div>
       )}
-
-      {/* Online count */}
-      <div className="absolute bottom-4 left-4 rounded-full bg-zinc-900/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur">
-        {peers.length} online
-      </div>
     </div>
   );
 }

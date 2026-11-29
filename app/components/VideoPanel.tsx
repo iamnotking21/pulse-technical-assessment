@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { IconMic, IconMicOff, IconPhoneOff, IconVideo, IconVideoOff } from "./Icons";
 
 export default function VideoPanel({
   localStream,
   remoteStream,
+  micOn,
+  camOn,
+  onToggleMic,
+  onToggleCam,
   onEnd,
 }: {
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  micOn: boolean;
+  camOn: boolean;
+  onToggleMic: () => void;
+  onToggleCam: () => void;
   onEnd: () => void;
 }) {
   const localRef = useRef<HTMLVideoElement>(null);
@@ -27,37 +36,43 @@ export default function VideoPanel({
   }, [remoteStream]);
 
   return (
-    <div className="absolute inset-0 z-30 flex flex-col bg-black">
-      <div className="relative flex-1">
-        {/* Remote (full screen) */}
-        <video
-          ref={remoteRef}
-          autoPlay
-          playsInline
-          className="h-full w-full bg-zinc-900 object-cover"
-        />
-        {!remoteStream && (
-          <div className="absolute inset-0 flex items-center justify-center text-zinc-500">
-            Waiting for stranger&rsquo;s video…
-          </div>
-        )}
-        {/* Local (picture-in-picture) */}
-        <video
-          ref={localRef}
-          autoPlay
-          playsInline
-          muted
-          className="absolute bottom-4 right-4 h-40 w-28 rounded-lg border border-zinc-700 bg-zinc-800 object-cover"
-        />
+    <section className="video" aria-label="Video call">
+      <video ref={remoteRef} autoPlay playsInline className="video-remote" />
+      {!remoteStream && (
+        <div className="video-waiting">
+          <span className="spinner" style={{ width: 28, height: 28 }} />
+          <span>Waiting for the stranger&rsquo;s camera…</span>
+        </div>
+      )}
+
+      <div className="video-self">
+        <video ref={localRef} autoPlay playsInline muted />
+        <span className="tag">{camOn ? "You" : "Camera off"}</span>
       </div>
-      <div className="flex justify-center bg-zinc-950 p-4">
+
+      <div className="video-dock glass">
         <button
-          onClick={onEnd}
-          className="rounded-full bg-red-500 px-8 py-3 font-semibold text-white hover:bg-red-400"
+          onClick={onToggleMic}
+          className="btn btn-ghost btn-round"
+          aria-pressed={micOn}
+          aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+          title={micOn ? "Mute" : "Unmute"}
         >
-          End video
+          {micOn ? <IconMic size={22} /> : <IconMicOff size={22} />}
+        </button>
+        <button
+          onClick={onToggleCam}
+          className="btn btn-ghost btn-round"
+          aria-pressed={camOn}
+          aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+          title={camOn ? "Camera off" : "Camera on"}
+        >
+          {camOn ? <IconVideo size={22} /> : <IconVideoOff size={22} />}
+        </button>
+        <button onClick={onEnd} className="btn btn-danger" style={{ height: 56, padding: "0 24px" }}>
+          <IconPhoneOff size={20} /> End video
         </button>
       </div>
-    </div>
+    </section>
   );
 }

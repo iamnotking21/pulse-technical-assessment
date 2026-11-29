@@ -5,59 +5,97 @@ import { useState } from "react";
 export default function EntryGate({
   onReady,
 }: {
-  onReady: (lat: number, lng: number) => void;
+  onReady: (lat: number, lng: number) => Promise<void>;
 }) {
   const [status, setStatus] = useState<"idle" | "locating" | "error">("idle");
   const [error, setError] = useState<string>("");
 
+  function fail(message: string) {
+    setStatus("error");
+    setError(message);
+  }
+
   function enter() {
     if (!("geolocation" in navigator)) {
-      setStatus("error");
-      setError("Your browser doesn't support location access.");
+      fail("Your browser doesn't support location access.");
       return;
     }
     setStatus("locating");
     navigator.geolocation.getCurrentPosition(
-      (pos) => onReady(pos.coords.latitude, pos.coords.longitude),
-      (err) => {
-        setStatus("error");
-        setError(
-          err.code === err.PERMISSION_DENIED
-            ? "Location permission is required to place you on the map."
-            : "Couldn't get your location. Please try again.",
+      (pos) => {
+        onReady(pos.coords.latitude, pos.coords.longitude).catch(() =>
+          fail("Couldn't reach Pulse. Check your connection and try again."),
         );
       },
+      (err) =>
+        fail(
+          err.code === err.PERMISSION_DENIED
+            ? "Pulse needs your location to place your dot — it's fuzzed by 1–3 km and never stored. Allow location access and try again."
+            : "Couldn't get your location. Please try again.",
+        ),
       // High accuracy + maximumAge:0 forces a fresh fix (Wi-Fi/GPS scan)
       // instead of reusing the browser's cached IP-based location.
       { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
     );
   }
 
+  const locating = status === "locating";
+
   return (
-    <div className="flex min-h-full flex-1 flex-col items-center justify-center gap-8 bg-zinc-950 p-6 text-zinc-100">
-      <div className="text-center">
-        <h1 className="text-4xl font-bold tracking-tight">Pulse</h1>
-        <p className="mt-2 max-w-sm text-zinc-400">
-          A living globe of anonymous strangers. Drop onto the map and connect.
+    <main className="gate">
+      <div className="gate-orbit rise" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+        <div className="gate-core" />
+      </div>
+
+      <div>
+        <p className="eyebrow rise rise-1">
+          <span className="live-dot" /> Strangers, live, everywhere
+        </p>
+        <h1 className="display gate-title rise rise-2">
+          Pulse<em>.</em>
+        </h1>
+        <p className="lede rise rise-3">
+          A living globe of anonymous strangers. Drop onto the map, tap a dot,
+          start talking.
         </p>
       </div>
 
-      <button
-        onClick={enter}
-        disabled={status === "locating"}
-        className="rounded-full bg-emerald-400 px-8 py-3 font-semibold text-zinc-950 transition hover:bg-emerald-300 disabled:opacity-60"
-      >
-        {status === "locating" ? "Locating…" : "Enter Pulse"}
-      </button>
+      <div className="rise rise-4" style={{ display: "grid", gap: 14, justifyItems: "center" }}>
+        <button onClick={enter} disabled={locating} className="btn btn-primary btn-lg">
+          {locating ? (
+            <>
+              <span className="spinner" /> Finding you on the globe…
+            </>
+          ) : status === "error" ? (
+            "Try again"
+          ) : (
+            "Enter Pulse"
+          )}
+        </button>
+        {status === "error" && (
+          <p role="alert" className="gate-error">
+            {error}
+          </p>
+        )}
+      </div>
 
-      {status === "error" && (
-        <p className="max-w-sm text-center text-sm text-red-400">{error}</p>
-      )}
-
-      <p className="max-w-sm text-center text-xs text-zinc-500">
-        No sign-up. Your dot is placed 1–3&nbsp;km from your real location.
-        Nothing is stored — closing the tab ends everything.
-      </p>
-    </div>
+      <ul className="gate-facts rise rise-4">
+        <li>
+          <strong>Fuzzed 1–3 km</strong>
+          <span>Your dot lands near you, never on you.</span>
+        </li>
+        <li>
+          <strong>No account</strong>
+          <span>Close the tab and you were never here.</span>
+        </li>
+        <li>
+          <strong>Peer-to-peer</strong>
+          <span>Chat and video never touch our server.</span>
+        </li>
+      </ul>
+    </main>
   );
 }

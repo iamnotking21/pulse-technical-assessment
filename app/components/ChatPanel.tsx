@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { IconPhoneOff, IconSend, IconVideo } from "./Icons";
 
 export interface ChatMessage {
   id: number;
@@ -8,10 +9,21 @@ export interface ChatMessage {
   text: string;
 }
 
+const ICEBREAKERS = [
+  "Hey 👋 what time is it there?",
+  "What's the view outside your window?",
+  "What are you listening to lately?",
+  "Best food where you are?",
+];
+
+const MAX_LEN = 500;
+
 export default function ChatPanel({
   messages,
   connected,
   videoBusy,
+  hue,
+  distanceLabel,
   onSend,
   onStartVideo,
   onEnd,
@@ -19,92 +31,131 @@ export default function ChatPanel({
   messages: ChatMessage[];
   connected: boolean;
   videoBusy: boolean;
+  hue: number;
+  distanceLabel: string | null;
   onSend: (text: string) => void;
   onStartVideo: () => void;
   onEnd: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    if (connected) inputRef.current?.focus();
+  }, [connected]);
+
+  function send(text: string) {
+    const clean = text.trim().slice(0, MAX_LEN);
+    if (!clean || !connected) return;
+    onSend(clean);
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const text = draft.trim();
-    if (!text || !connected) return;
-    onSend(text);
+    send(draft);
     setDraft("");
   }
 
   return (
-    <div className="absolute inset-y-0 right-0 z-20 flex w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl">
-      <header className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-        <div>
-          <p className="font-semibold">Stranger</p>
-          <p className="text-xs text-zinc-500">
-            {connected ? "Connected" : "Connecting…"}
+    <aside className="chat glass" aria-label="Chat with stranger">
+      <header className="chat-head">
+        <div className="orb" style={{ "--h": hue } as React.CSSProperties} />
+        <div className="who">
+          <p className="display name">Stranger</p>
+          <p className="meta">
+            {connected ? (
+              <>
+                <span className="live-dot" style={{ width: 6, height: 6 }} />
+                <span className="ok">Connected</span>
+                <span>· peer-to-peer{distanceLabel ? ` · ${distanceLabel}` : ""}</span>
+              </>
+            ) : (
+              <>
+                <span className="spinner" style={{ width: 10, height: 10, borderWidth: 1.5 }} />
+                <span>Opening a direct line…</span>
+              </>
+            )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="actions">
           <button
             onClick={onStartVideo}
             disabled={!connected || videoBusy}
-            className="rounded-full border border-zinc-700 px-3 py-1.5 text-sm hover:border-zinc-500 disabled:opacity-40"
+            className="btn btn-ghost btn-icon"
+            aria-label="Start video call"
+            title="Start video call"
           >
-            Video
+            <IconVideo />
           </button>
           <button
             onClick={onEnd}
-            className="rounded-full bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-400"
+            className="btn btn-danger btn-icon"
+            aria-label="End conversation"
+            title="End conversation"
           >
-            End
+            <IconPhoneOff />
           </button>
         </div>
       </header>
 
-      <div className="flex-1 space-y-2 overflow-y-auto p-4">
+      <div className="chat-body" aria-live="polite">
         {messages.length === 0 && (
-          <p className="mt-8 text-center text-sm text-zinc-500">
-            Say hello. Messages are peer-to-peer and never stored.
-          </p>
+          <div className="chat-empty">
+            <p className="display title">Say hello.</p>
+            <p>
+              Messages go straight to them — never stored, gone when either of
+              you leaves.
+            </p>
+            <div className="icebreakers">
+              {ICEBREAKERS.map((line) => (
+                <button key={line} disabled={!connected} onClick={() => send(line)}>
+                  {line}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
-        {messages.map((m) => (
+        {messages.map((m, i) => (
           <div
             key={m.id}
-            className={`flex ${m.mine ? "justify-end" : "justify-start"}`}
+            className={`bubble-row ${m.mine ? "mine" : "theirs"} ${
+              i > 0 && messages[i - 1].mine === m.mine ? "same" : ""
+            }`}
           >
-            <span
-              className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${
-                m.mine
-                  ? "bg-emerald-400 text-zinc-950"
-                  : "bg-zinc-800 text-zinc-100"
-              }`}
-            >
-              {m.text}
-            </span>
+            <span className="bubble">{m.text}</span>
           </div>
         ))}
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={submit} className="flex gap-2 border-t border-zinc-800 p-3">
+      <form onSubmit={submit} className="chat-compose">
+        <label htmlFor="chat-input" className="sr-only">
+          Message
+        </label>
         <input
+          id="chat-input"
+          ref={inputRef}
           value={draft}
+          maxLength={MAX_LEN}
+          autoComplete="off"
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={connected ? "Type a message…" : "Connecting…"}
+          placeholder={connected ? "Write something…" : "Connecting…"}
           disabled={!connected}
-          className="flex-1 rounded-full bg-zinc-900 px-4 py-2 text-sm outline-none placeholder:text-zinc-600 focus:ring-1 focus:ring-emerald-400 disabled:opacity-50"
         />
         <button
           type="submit"
           disabled={!connected || !draft.trim()}
-          className="rounded-full bg-emerald-400 px-4 py-2 text-sm font-semibold text-zinc-950 disabled:opacity-40"
+          className="btn btn-primary"
+          aria-label="Send"
         >
-          Send
+          <IconSend />
         </button>
       </form>
-    </div>
+    </aside>
   );
 }

@@ -6,9 +6,12 @@ import WorldMap from "./components/WorldMap";
 import ConnectionPrompt from "./components/ConnectionPrompt";
 import ChatPanel, { type ChatMessage } from "./components/ChatPanel";
 import VideoPanel from "./components/VideoPanel";
+import { IconShield } from "./components/Icons";
 import { join, leave, poll, sendSignal } from "@/lib/api";
 import { PeerSession, type DescType, type PeerControl } from "@/lib/webrtc";
 import { POLL_INTERVAL_MS } from "@/lib/presence";
+import { peerHue } from "@/lib/color";
+import { distanceKm, formatDistance } from "@/lib/geo";
 import { type PeerDot, type SignalMsg } from "@/lib/types";
 
 type Conn =
@@ -28,9 +31,11 @@ export default function Home() {
   const [, setSessionId] = useState<string | null>(null);
   const [peers, setPeers] = useState<PeerDot[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
   const [myLocation, setMyLocation] = useState<{ lat: number; lng: number } | null>(
     null,
   );
@@ -52,24 +57,35 @@ export default function Home() {
   const peerRef = useRef<PeerSession | null>(null);
   const myLocationRef = useRef<{ lat: number; lng: number } | null>(null);
   const msgId = useRef(0);
+  const noticeId = useRef(0);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function showNotice(text: string) {
-    setNotice(text);
-    window.setTimeout(() => setNotice(null), 3500);
+    // Each notice owns its own timer, so a newer notice isn't cut short by an
+    // older one's timeout.
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice({ id: noticeId.current++, text });
+    noticeTimer.current = setTimeout(() => setNotice(null), 3500);
   }
 
   function addMessage(mine: boolean, text: string) {
     setMessages((prev) => [...prev, { id: msgId.current++, mine, text }]);
   }
 
+  function resetVideoState() {
+    setLocalStream(null);
+    setRemoteStream(null);
+    setMicOn(true);
+    setCamOn(true);
+    setVideo("none");
+  }
+
   function teardown(message?: string) {
     if (requestTimer.current) clearTimeout(requestTimer.current);
     peerRef.current?.close();
     peerRef.current = null;
-    setLocalStream(null);
-    setRemoteStream(null);
-    setVideo("none");
+    resetVideoState();
     setMessages([]);
     setConn({ kind: "idle" });
     if (message) showNotice(message);
@@ -87,7 +103,7 @@ export default function Home() {
         if (state === "failed") {
           // Tell the other side too, so the server frees both busy flags.
           void sendSignal(peerId, "end");
-          teardown("Connection failed (network).");
+          teardown("Connection failed — the network blocked a direct link.");
         }
       },
       onChannelOpen: () => {
@@ -120,14 +136,12 @@ export default function Home() {
       case "video-decline":
         if (videoRef.current === "requesting") {
           setVideo("none");
-          showNotice("Video declined.");
+          showNotice("They'd rather keep it to text.");
         }
         break;
       case "video-end":
         ps?.stopVideo();
-        setLocalStream(null);
-        setRemoteStream(null);
-        setVideo("none");
+        resetVideoState();
         break;
     }
   }
@@ -142,7 +156,7 @@ export default function Home() {
         connRef.current.peerId === peerId
       ) {
         void sendSignal(peerId, "end");
-        teardown("No answer.");
+        teardown("No answer this time.");
       }
     }, REQUEST_TIMEOUT_MS);
   }
@@ -207,9 +221,19 @@ export default function Home() {
     const ps = peerRef.current;
     ps?.stopVideo();
     ps?.sendControl("video-end");
-    setLocalStream(null);
-    setRemoteStream(null);
-    setVideo("none");
+    resetVideoState();
+  }
+
+  function toggleMic() {
+    const next = !micOn;
+    peerRef.current?.setMicEnabled(next);
+    setMicOn(next);
+  }
+
+  function toggleCam() {
+    const next = !camOn;
+    peerRef.current?.setCamEnabled(next);
+    setCamOn(next);
   }
 
   function processSignal(sig: SignalMsg) {
@@ -235,7 +259,7 @@ export default function Home() {
         const c = connRef.current;
         if (c.kind === "requesting" && c.peerId === sig.fromId) {
           if (requestTimer.current) clearTimeout(requestTimer.current);
-          teardown("Request declined.");
+          teardown("They're not free right now.");
         }
         break;
       }
@@ -262,7 +286,7 @@ export default function Home() {
           c.peerId === sig.fromId
         ) {
           if (c.kind === "incoming") setConn({ kind: "idle" });
-          else teardown("Stranger disconnected.");
+          else teardown("The stranger left the conversation.");
         }
         break;
       }
@@ -277,7 +301,7 @@ export default function Home() {
     if (c.kind === "idle") return;
     if (online.some((p) => p.id === c.peerId)) return;
     if (c.kind === "incoming") setConn({ kind: "idle" });
-    else teardown(c.kind === "requesting" ? "They went offline." : "Stranger disconnected.");
+    else teardown(c.kind === "requesting" ? "They went offline." : "The stranger left the conversation.");
   }
 
   const processSignalRef = useRef(processSignal);
@@ -328,9 +352,9 @@ export default function Home() {
   }, [phase]);
 
   async function handleReady(lat: number, lng: number) {
+    setSessionId(await join(lat, lng));
     setMyLocation({ lat, lng });
     myLocationRef.current = { lat, lng };
-    setSessionId(await join(lat, lng));
     setPhase("live");
   }
 
@@ -338,7 +362,13 @@ export default function Home() {
     return <EntryGate onReady={handleReady} />;
   }
 
+  const activePeerId = conn.kind === "idle" ? null : conn.peerId;
+  const activePeer = activePeerId ? peers.find((p) => p.id === activePeerId) : undefined;
+  const activeHue = activePeerId ? peerHue(activePeerId) : 0;
+  const distanceLabel =
+    activePeer && myLocation ? formatDistance(distanceKm(myLocation, activePeer)) : null;
   const inChat = conn.kind === "connecting" || conn.kind === "connected";
+  const freeCount = peers.filter((p) => !p.busy).length;
 
   return (
     <main className="fixed inset-0 overflow-hidden">
@@ -347,33 +377,78 @@ export default function Home() {
         me={myLocation}
         onPeerClick={requestConnection}
         canConnect={conn.kind === "idle"}
+        activePeerId={activePeerId}
       />
 
-      {notice && (
-        <div className="absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          {notice}
+      <header className="hud">
+        <div className="hud-brand glass">
+          <span className="display wordmark">Pulse</span>
+          <span className="hud-count" aria-live="polite">
+            <span className="live-dot" />
+            {peers.length === 0
+              ? "Just you"
+              : `${peers.length + 1} online${freeCount !== peers.length ? ` · ${freeCount} free` : ""}`}
+          </span>
         </div>
-      )}
+        <div className="hud-chip glass" title="Other people see your dot 1–3 km from your real location">
+          <IconShield size={16} />
+          <span>
+            Fuzzed<span className="long"> 1–3 km · never stored</span>
+          </span>
+        </div>
+      </header>
 
-      {conn.kind === "requesting" && (
-        <div className="absolute left-1/2 top-20 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          <span>Requesting connection…</span>
-          <button
-            onClick={cancelRequest}
-            className="rounded-full bg-zinc-700 px-3 py-1 text-xs hover:bg-zinc-600"
-          >
-            Cancel
-          </button>
-        </div>
+      <div className="toast-stack" role="status">
+        {conn.kind === "requesting" && (
+          <div className="toast glass">
+            <svg className="ring-timer" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+              <circle cx="11" cy="11" r="9" className="track" />
+              <circle
+                cx="11"
+                cy="11"
+                r="9"
+                className="bar"
+                style={{ animationDuration: `${REQUEST_TIMEOUT_MS}ms` }}
+              />
+            </svg>
+            <span>
+              Calling a stranger{distanceLabel ? ` ${distanceLabel}` : ""}…
+            </span>
+            <button onClick={cancelRequest} className="btn btn-ghost" style={{ height: 32 }}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {video === "requesting" && (
+          <div className="toast glass plain">
+            <span className="spinner" /> Waiting for them to accept video…
+          </div>
+        )}
+        {notice && (
+          <div key={notice.id} className="toast glass plain">
+            {notice.text}
+          </div>
+        )}
+      </div>
+
+      {peers.length === 0 && conn.kind === "idle" && (
+        <p className="empty-hint glass">
+          <strong>It&rsquo;s quiet right now.</strong>{" "}You&rsquo;re on the map —
+          the moment someone joins, their dot lights up. Testing? Open Pulse in a
+          private window too.
+        </p>
       )}
 
       {conn.kind === "incoming" && (
         <ConnectionPrompt
-          title="A stranger wants to connect"
-          acceptLabel="Accept"
-          declineLabel="Decline"
+          title="Someone wants to talk"
+          subtitle={`A stranger ${distanceLabel ?? "somewhere on the globe"} tapped your dot.`}
+          hue={activeHue}
+          acceptLabel="Say hi"
+          declineLabel="Not now"
           onAccept={acceptIncoming}
           onDecline={declineIncoming}
+          timeoutMs={REQUEST_TIMEOUT_MS}
         />
       )}
 
@@ -382,6 +457,8 @@ export default function Home() {
           messages={messages}
           connected={conn.kind === "connected"}
           videoBusy={video !== "none"}
+          hue={activeHue}
+          distanceLabel={distanceLabel}
           onSend={(text) => {
             peerRef.current?.sendChat(text);
             addMessage(true, text);
@@ -391,18 +468,13 @@ export default function Home() {
         />
       )}
 
-      {video === "requesting" && (
-        <div className="absolute bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          Waiting for stranger to accept video…
-        </div>
-      )}
-
       {video === "incoming" && (
         <ConnectionPrompt
-          title="Start video call?"
-          subtitle="The stranger wants to turn on video."
-          acceptLabel="Accept"
-          declineLabel="Decline"
+          title="Turn on video?"
+          subtitle="The stranger would like to see you. You can switch your camera off or end video at any time."
+          hue={activeHue}
+          acceptLabel="Start video"
+          declineLabel="Keep texting"
           onAccept={acceptVideo}
           onDecline={declineVideo}
         />
@@ -412,6 +484,10 @@ export default function Home() {
         <VideoPanel
           localStream={localStream}
           remoteStream={remoteStream}
+          micOn={micOn}
+          camOn={camOn}
+          onToggleMic={toggleMic}
+          onToggleCam={toggleCam}
           onEnd={endVideo}
         />
       )}
