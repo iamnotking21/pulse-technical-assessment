@@ -1,6 +1,9 @@
 # NOTES
 
 Pulse take-home — what I changed, why, and what I'd do next.
+
+**Live:** https://pulse-technical-assessment-seven-lemon.vercel.app
+**Repo:** https://github.com/iamnotking21/pulse-technical-assessment
 Each fix is its own commit, so `git log` reads as the changelog.
 
 > Tooling: I used Claude Code as a pair programmer (allowed per the README).
@@ -133,6 +136,13 @@ session server-side, and audio-only reveal stages.
   blurred stream, mutual Reveal switches to the 640 px raw camera, "Blur me"
   drops back instantly; Block ends the call, hides the dot, and the blocked
   user's new request is silently declined. Mobile (375 px) layout checked.
+- **Production (Vercel + Neon):** same API attack/happy-path script against
+  the live URL; two browser tabs connected peer-to-peer over the internet,
+  chatted, and started a blurred Safe Start video call. Security headers
+  confirmed on the live response.
+- **Cold start:** the first join after idle took 10 s+ (Vercel function cold
+  + Neon scaled to zero) vs ~0.6 s warm. Added `/api/health`, which the entry
+  page pings on load so both wake up while the visitor is still reading.
 - `tsc`, `eslint`, `next build` clean.
 
 ## Setup notes
