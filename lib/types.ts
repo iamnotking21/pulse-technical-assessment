@@ -29,4 +29,7 @@ export interface SignalMsg {
 export interface PollResponse {
   peers: PeerDot[];
   signals: SignalMsg[];
+  // false when the caller's presence row no longer exists (reaped while the
+  // tab was throttled in the background) — the client must re-join.
+  present: boolean;
 }

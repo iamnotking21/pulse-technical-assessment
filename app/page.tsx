@@ -49,6 +49,7 @@ export default function Home() {
   };
 
   const peerRef = useRef<PeerSession | null>(null);
+  const myLocationRef = useRef<{ lat: number; lng: number } | null>(null);
   const msgId = useRef(0);
   const requestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -294,6 +295,12 @@ export default function Home() {
       try {
         const data = await poll(sessionId);
         if (!active) return;
+        // Background tabs get their timers throttled (Chrome: ~1/min), so the
+        // server may have reaped us as stale. Re-join instead of staying invisible.
+        if (!data.present && myLocationRef.current) {
+          const { lat, lng } = myLocationRef.current;
+          await join(sessionId, lat, lng);
+        }
         setPeers(data.peers);
         for (const s of data.signals) processSignalRef.current(s);
         checkPeerRef.current(data.peers);
@@ -321,6 +328,7 @@ export default function Home() {
 
   async function handleReady(lat: number, lng: number) {
     setMyLocation({ lat, lng });
+    myLocationRef.current = { lat, lng };
     await join(sessionId, lat, lng);
     setPhase("live");
   }

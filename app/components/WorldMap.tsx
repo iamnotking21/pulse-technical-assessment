@@ -138,6 +138,8 @@ export default function WorldMap({
             .addTo(map);
           markers.set(peer.id, marker);
         }
+        // A peer that re-joined gets a fresh privacy offset — move the dot.
+        marker.setLngLat([peer.lng, peer.lat]);
         marker.getElement().style.opacity = peer.busy ? "0.35" : "1";
       }
 

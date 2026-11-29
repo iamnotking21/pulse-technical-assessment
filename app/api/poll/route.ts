@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   // 1) Heartbeat — refresh lastSeen for the caller.
   // Only the caller's own row: refreshing every row kept dots of users who had
   // closed the app alive forever, so the stale reaper below never fired.
-  await prisma.presence.updateMany({
+  const heartbeat = await prisma.presence.updateMany({
     where: { id },
     data: { lastSeen: new Date(now) },
   });
@@ -56,6 +56,7 @@ export async function GET(request: NextRequest) {
   }
 
   const response: PollResponse = {
+    present: heartbeat.count > 0,
     peers: peers.map((p) => ({
       id: p.id,
       lat: p.lat,
