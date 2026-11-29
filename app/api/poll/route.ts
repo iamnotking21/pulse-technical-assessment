@@ -22,8 +22,10 @@ export async function GET(request: NextRequest) {
   const signalCutoff = new Date(now - SIGNAL_TTL_MS);
 
   // 1) Heartbeat — refresh lastSeen for the caller.
+  // Only the caller's own row: refreshing every row kept dots of users who had
+  // closed the app alive forever, so the stale reaper below never fired.
   await prisma.presence.updateMany({
-    where: {},
+    where: { id },
     data: { lastSeen: new Date(now) },
   });
 
